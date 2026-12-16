@@ -76,22 +76,40 @@ public class MonitorController {
         return jdbc.queryForList("SELECT row_no, error_reason, raw_data FROM failed_record WHERE job_id=? ORDER BY row_no LIMIT 1000", id);
     }
 
-    /** Loaded (target) data with paging, search, and dynamic schema support. */
+    /** Loaded (target) data with paging, search, and per-job dynamic schema support. */
     @GetMapping("/data")
     public Map<String, Object> data(@RequestParam(defaultValue = "0") int page,
                                     @RequestParam(defaultValue = "20") int size,
-                                    @RequestParam(defaultValue = "") String q) throws Exception {
+                                    @RequestParam(defaultValue = "") String q,
+                                    @RequestParam(required = false) Long jobId) throws Exception {
         int s = Math.max(1, Math.min(size, 200));
         int p = Math.max(0, page);
         String like = "%" + q.trim() + "%";
 
-        Long total = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM ingested_record WHERE payload::text ILIKE ? OR COALESCE(record_key,'') ILIKE ?",
-                Long.class, like, like);
-        List<Map<String, Object>> raw = jdbc.queryForList(
-                "SELECT id, source_type, job_id, payload::text AS payload FROM ingested_record "
-              + "WHERE payload::text ILIKE ? OR COALESCE(record_key,'') ILIKE ? ORDER BY id DESC LIMIT ? OFFSET ?",
-                like, like, s, p * s);
+        List<Map<String, Object>> jobList = jdbc.queryForList(
+                "SELECT id, source_name, source_type, loaded_records FROM ingestion_job "
+              + "WHERE loaded_records > 0 ORDER BY id DESC LIMIT 50");
+
+        Long activeJobId = jobId;
+        if (activeJobId == null && !jobList.isEmpty()) {
+            activeJobId = ((Number) jobList.get(0).get("id")).longValue();
+        }
+
+        boolean filterJob = activeJobId != null && activeJobId > 0;
+        String where = filterJob
+                ? "WHERE job_id = ? AND (payload::text ILIKE ? OR COALESCE(record_key,'') ILIKE ?)"
+                : "WHERE (payload::text ILIKE ? OR COALESCE(record_key,'') ILIKE ?)";
+
+        Long total = filterJob
+                ? jdbc.queryForObject("SELECT COUNT(*) FROM ingested_record " + where, Long.class, activeJobId, like, like)
+                : jdbc.queryForObject("SELECT COUNT(*) FROM ingested_record " + where, Long.class, like, like);
+
+        List<Map<String, Object>> raw = filterJob
+                ? jdbc.queryForList("SELECT id, source_type, job_id, payload::text AS payload FROM ingested_record "
+                        + where + " ORDER BY id DESC LIMIT ? OFFSET ?", activeJobId, like, like, s, p * s)
+                : jdbc.queryForList("SELECT id, source_type, job_id, payload::text AS payload FROM ingested_record "
+                        + where + " ORDER BY id DESC LIMIT ? OFFSET ?", like, like, s, p * s);
+
         List<Map<String, Object>> rows = new java.util.ArrayList<>();
         java.util.LinkedHashSet<String> cols = new java.util.LinkedHashSet<>();
         for (Map<String, Object> r : raw) {
@@ -108,6 +126,8 @@ public class MonitorController {
         out.put("page", p);
         out.put("size", s);
         out.put("total", total == null ? 0L : total);
+        out.put("activeJobId", activeJobId == null ? 0L : activeJobId);
+        out.put("jobs", jobList);
         out.put("columns", new java.util.ArrayList<>(cols));
         out.put("rows", rows);
         return out;

@@ -488,7 +488,8 @@ function DataView() {
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(50);
   const [q, setQ] = useState('');
-  const path = `/api/data?page=${page}&size=${size}&q=${encodeURIComponent(q)}`;
+  const [jobId, setJobId] = useState('');
+  const path = `/api/data?page=${page}&size=${size}&q=${encodeURIComponent(q)}${jobId ? `&jobId=${jobId}` : ''}`;
   const { data: res, loading, error } = useSWR(path, 0);
 
   const rows = res?.rows || [];
@@ -496,6 +497,8 @@ function DataView() {
   const pageSize = res?.size || size;
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const dynamicCols = res?.columns || [];
+  const jobList = res?.jobs || [];
+  const activeJobId = jobId || String(res?.activeJobId || '');
 
   return (
     <div className="surface-stack">
@@ -517,6 +520,22 @@ function DataView() {
               value={q}
               onChange={(e) => { setPage(0); setQ(e.target.value); }}
             />
+            {jobList.length > 0 && (
+              <select
+                aria-label="Filter by source job"
+                className="select-limit"
+                style={{ maxWidth: 240 }}
+                value={activeJobId}
+                onChange={(e) => { setPage(0); setJobId(e.target.value); }}
+              >
+                {jobList.map((j) => (
+                  <option key={j.id} value={String(j.id)}>
+                    #{j.id} {j.source_name} ({j.loaded_records})
+                  </option>
+                ))}
+                <option value="0">All sources</option>
+              </select>
+            )}
             <select
               aria-label="Records per page"
               className="select-limit"

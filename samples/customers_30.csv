@@ -1,0 +1,31 @@
+customer_id,full_name,email,phone,city,amount,order_date
+C30-001,ananya sharma,Ananya@Example.com,+91 98450-11001,bengaluru,"1,250.50",2025-03-01
+C30-002,rohan verma,rohan.v@example.com,9845011002,,800,02-03-2025
+C30-003,priya nair,priya@example.com,9845011003,kochi,,2025/03/03
+C30-004,vikram rao,vikram@example.com,9845011004,mysuru,"₹2,400.00",04/03/2025
+C30-005,meera iyer,meera@example.com,9845011005,chennai,999.99,2025-03-05
+C30-006,arjun patel,arjun@example.com,9845011006,ahmedabad,1500,2025-03-06
+C30-007,kavya menon,kavya@example.com,9845011007,trivandrum,450.25,2025-03-07
+C30-008,siddharth joshi,sid@example.com,9845011008,pune,3100,2025-03-08
+C30-009,neha kapoor,neha@example.com,9845011009,delhi,720.5,2025-03-09
+C30-010,aditya singh,aditya@example.com,9845011010,jaipur,1890,2025-03-10
+C30-011,divya krishnan,divya@example.com,9845011011,coimbatore,640,2025-03-11
+C30-012,rahul desai,rahul@example.com,9845011012,surat,2150.75,2025-03-12
+C30-013,pooja reddy,pooja@example.com,9845011013,hyderabad,1100,2025-03-13
+C30-014,karan malhotra,karan@example.com,9845011014,chandigarh,980,2025-03-14
+C30-015,sneha kulkarni,sneha@example.com,9845011015,nagpur,1340,2025-03-15
+C30-016,manish tiwari,manish@example.com,9845011016,lucknow,560,2025-03-16
+C30-017,deepa hegde,deepa@example.com,9845011017,mangaluru,2780,2025-03-17
+C30-018,nikhil bose,nikhil@example.com,9845011018,kolkata,890,2025-03-18
+C30-019,tanvi shah,tanvi@example.com,9845011019,vadodara,1420,2025-03-19
+C30-020,varun gill,varun@example.com,9845011020,amritsar,675,2025-03-20
+C30-021,ishita sen,ishita@example.com,9845011021,bhubaneswar,1950,2025-03-21
+C30-022,gaurav mehta,gaurav@example.com,9845011022,indore,830,2025-03-22
+C30-023,shreya das,shreya@example.com,9845011023,guwahati,1210,2025-03-23
+C30-024,harish naidu,harish@example.com,9845011024,visakhapatnam,3400,2025-03-24
+C30-025,swati mishra,swati@example.com,9845011025,bhopal,495,2025-03-25
+C30-026,pranav deshmukh,pranav@example.com,9845011026,nashik,1670,2025-03-26
+C30-027,ritu agarwal,ritu@example.com,9845011027,patna,910,2025-03-27
+C30-001,ananya duplicate,ananya.dup@example.com,9845011028,bengaluru,100,2025-03-28
+C30-BAD1,bad email user,not-an-email,9845011029,pune,500,2025-03-29
+C30-BAD2,,missingname@example.com,9845011030,delhi,-50,2025-03-30

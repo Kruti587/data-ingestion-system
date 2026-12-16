@@ -1,0 +1,143 @@
+package com.ingest.web;
+
+import com.ingest.extract.TextParsers;
+import com.ingest.service.ReportService;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Monitoring, logs, failed records, loaded data and report export. */
+@RestController
+@RequestMapping("/api")
+public class MonitorController {
+    private static final MediaType XLSX =
+            MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+
+    private final JdbcTemplate jdbc;
+    private final ReportService reports;
+
+    public MonitorController(JdbcTemplate jdbc, ReportService reports) {
+        this.jdbc = jdbc;
+        this.reports = reports;
+    }
+
+    @GetMapping("/health")
+    public Map<String, Object> health() {
+        Integer one = jdbc.queryForObject("SELECT 1", Integer.class);
+        return Map.of("status", "UP", "database", one != null && one == 1 ? "UP" : "DOWN");
+    }
+
+    /** DATA MONITORING: live status counters for the dashboard. */
+    @GetMapping("/monitor/summary")
+    public Map<String, Object> summary() {
+        Map<String, Object> m = new LinkedHashMap<>(jdbc.queryForMap(
+                "SELECT COUNT(*) AS total_jobs, "
+              + "COUNT(*) FILTER (WHERE status IN ('RECEIVED','PROCESSING')) AS running, "
+              + "COUNT(*) FILTER (WHERE status='COMPLETED') AS completed, "
+              + "COUNT(*) FILTER (WHERE status='COMPLETED_WITH_ERRORS') AS completed_with_errors, "
+              + "COUNT(*) FILTER (WHERE status='FAILED') AS failed, "
+              + "COALESCE(SUM(total_records),0) AS total_records, COALESCE(SUM(loaded_records),0) AS loaded_records, "
+              + "COALESCE(SUM(failed_records),0) AS failed_records, COALESCE(SUM(duplicate_records),0) AS duplicate_records "
+              + "FROM ingestion_job"));
+        Long gRows = jdbc.queryForObject("SELECT COUNT(*) FROM ingested_record", Long.class);
+        m.put("customer_rows", gRows == null ? 0 : gRows);
+        return m;
+    }
+
+    @GetMapping("/jobs")
+    public List<Map<String, Object>> jobs() {
+        return jdbc.queryForList("SELECT * FROM ingestion_job ORDER BY id DESC LIMIT 100");
+    }
+
+    @GetMapping("/jobs/{id}")
+    public Map<String, Object> job(@PathVariable long id) {
+        return jdbc.queryForMap("SELECT * FROM ingestion_job WHERE id=?", id);
+    }
+
+    @GetMapping("/jobs/{id}/logs")
+    public List<Map<String, Object>> logs(@PathVariable long id) {
+        return jdbc.queryForList("SELECT logged_at, level, stage, message FROM ingestion_log WHERE job_id=? ORDER BY id", id);
+    }
+
+    @GetMapping("/jobs/{id}/failed")
+    public List<Map<String, Object>> failed(@PathVariable long id) {
+        return jdbc.queryForList("SELECT row_no, error_reason, raw_data FROM failed_record WHERE job_id=? ORDER BY row_no LIMIT 1000", id);
+    }
+
+    /** Loaded (target) data with paging, search, and dynamic schema support. */
+    @GetMapping("/data")
+    public Map<String, Object> data(@RequestParam(defaultValue = "0") int page,
+                                    @RequestParam(defaultValue = "20") int size,
+                                    @RequestParam(defaultValue = "") String q) throws Exception {
+        int s = Math.max(1, Math.min(size, 200));
+        int p = Math.max(0, page);
+        String like = "%" + q.trim() + "%";
+
+        Long total = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ingested_record WHERE payload::text ILIKE ? OR COALESCE(record_key,'') ILIKE ?",
+                Long.class, like, like);
+        List<Map<String, Object>> raw = jdbc.queryForList(
+                "SELECT id, source_type, job_id, payload::text AS payload FROM ingested_record "
+              + "WHERE payload::text ILIKE ? OR COALESCE(record_key,'') ILIKE ? ORDER BY id DESC LIMIT ? OFFSET ?",
+                like, like, s, p * s);
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        java.util.LinkedHashSet<String> cols = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> r : raw) {
+            Map<String, Object> parsed = TextParsers.MAPPER.readValue(
+                    String.valueOf(r.get("payload")),
+                    new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {});
+            cols.addAll(parsed.keySet());
+            parsed.put("_source_type", r.get("source_type"));
+            parsed.put("_job_id", r.get("job_id"));
+            rows.add(parsed);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("page", p);
+        out.put("size", s);
+        out.put("total", total == null ? 0L : total);
+        out.put("columns", new java.util.ArrayList<>(cols));
+        out.put("rows", rows);
+        return out;
+    }
+
+    /** REPORT GENERATION: format = xlsx | pdf */
+    @GetMapping("/jobs/{id}/report")
+    public ResponseEntity<byte[]> jobReport(@PathVariable long id, @RequestParam(defaultValue = "xlsx") String format) throws Exception {
+        var sections = reports.jobSections(id);
+        return file("ingestion-report-job-" + id, format, "Data Ingestion Report - Job " + id, sections);
+    }
+
+    @GetMapping("/reports/summary")
+    public ResponseEntity<byte[]> summaryReport(@RequestParam(defaultValue = "xlsx") String format) throws Exception {
+        return file("ingestion-summary-report", format, "Data Ingestion - Summary Report", reports.summarySections());
+    }
+
+    private ResponseEntity<byte[]> file(String base, String format, String title, List<ReportService.Section> sections) throws Exception {
+        boolean pdf = "pdf".equalsIgnoreCase(format);
+        byte[] body = pdf ? reports.toPdf(title, sections) : reports.toXlsx(sections);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + base + (pdf ? ".pdf" : ".xlsx") + "\"")
+                .contentType(pdf ? MediaType.APPLICATION_PDF : XLSX)
+                .body(body);
+    }
+
+    /** Demo helper: wipe all ingested data so a demo can be repeated from a clean state. */
+    @DeleteMapping("/data")
+    public Map<String, String> reset() {
+        jdbc.execute("TRUNCATE TABLE ingested_record, customer_data, failed_record, ingestion_log, ingestion_job RESTART IDENTITY CASCADE");
+        return Map.of("status", "All ingested data cleared");
+    }
+}

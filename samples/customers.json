@@ -1,0 +1,131 @@
+[
+  {
+    "customer_id": "J001",
+    "name": "ravi KUMAR",
+    "email": "ravi1@Example.com",
+    "phone": "+91 98451-10007",
+    "city": "Mysuru",
+    "amount": 1137.5,
+    "order_date": "2025-02-02"
+  },
+  {
+    "customer_id": "J002",
+    "name": "Meera nair",
+    "email": "meera2@Example.com",
+    "phone": "+91 98452-10014",
+    "city": "HUBBALLI",
+    "amount": 1275.0,
+    "order_date": "2025-03-03"
+  },
+  {
+    "customer_id": "J003",
+    "name": "ARJUN rao",
+    "email": "arjun3@Example.com",
+    "phone": "+91 98453-10021",
+    "city": "mangaluru",
+    "amount": 1412.5,
+    "order_date": "2025-04-04"
+  },
+  {
+    "customer_id": "J004",
+    "name": "divya K",
+    "email": "divya4@Example.com",
+    "phone": "+91 98454-10028",
+    "city": "Belagavi",
+    "amount": 1550.0,
+    "order_date": "2025-05-05"
+  },
+  {
+    "customer_id": "J005",
+    "name": "Sunil Patil",
+    "email": "sunil5@Example.com",
+    "phone": "+91 98455-10035",
+    "city": "udupi",
+    "amount": 1687.5,
+    "order_date": "2025-06-06"
+  },
+  {
+    "customer_id": "J006",
+    "name": "anita SHETTY",
+    "email": "anita6@Example.com",
+    "phone": "+91 98456-10042",
+    "city": "Shivamogga",
+    "amount": 1825.0,
+    "order_date": "2025-07-07"
+  },
+  {
+    "customer_id": "J007",
+    "name": "Kiran gowda",
+    "email": "kiran7@Example.com",
+    "phone": "+91 98457-10049",
+    "city": "Tumakuru",
+    "amount": 1962.5,
+    "order_date": "2025-08-08"
+  },
+  {
+    "customer_id": "J008",
+    "name": "pooja HEGDE",
+    "email": "pooja8@Example.com",
+    "phone": "+91 98458-10056",
+    "city": "bengaluru",
+    "amount": 2100.0,
+    "order_date": "2025-09-09"
+  },
+  {
+    "customer_id": "J009",
+    "name": "Naveen raj",
+    "email": "naveen9@Example.com",
+    "phone": "+91 98459-10063",
+    "city": "Mysuru",
+    "amount": 2237.5,
+    "order_date": "2025-10-10"
+  },
+  {
+    "customer_id": "J010",
+    "name": "Lakshmi DEVI",
+    "email": "lakshmi10@Example.com",
+    "phone": "+91 98460-10070",
+    "city": "HUBBALLI",
+    "amount": 2375.0,
+    "order_date": "2025-11-11"
+  },
+  {
+    "customer_id": "J011",
+    "name": "Harish babu",
+    "email": "harish11@Example.com",
+    "phone": "+91 98461-10077",
+    "city": "mangaluru",
+    "amount": 2512.5,
+    "order_date": "2025-12-12"
+  },
+  {
+    "customer_id": "J012",
+    "name": "sneha R",
+    "email": "sneha12@Example.com",
+    "phone": "+91 98462-10084",
+    "city": "Belagavi",
+    "amount": 2650.0,
+    "order_date": "2025-01-13"
+  },
+  {
+    "customer_id": "J013",
+    "name": "Vikram ADIGA",
+    "email": "vikram13@Example.com",
+    "phone": "+91 98463-10091",
+    "city": "udupi",
+    "amount": 2787.5,
+    "order_date": "2025-02-14"
+  },
+  {
+    "customer_id": "J014",
+    "name": "Json Bad Amount",
+    "email": "jb@example.com",
+    "amount": "ten rupees"
+  },
+  {
+    "customer_id": "J015",
+    "name": "Json Bad Date",
+    "email": "jd@example.com",
+    "order_date": "2025-13-45"
+  }
+]

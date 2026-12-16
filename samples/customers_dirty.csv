@@ -1,0 +1,31 @@
+customer_id,name,email,phone,city,amount,order_date
+D001,ravi KUMAR,ravi1@Example.com,+91 98451-10007,Mysuru,"1,137.50",2025-02-02
+D002,Meera nair,meera2@Example.com,+91 98452-10014,HUBBALLI,"1,275.00",2025-03-03
+D003,ARJUN rao,arjun3@Example.com,+91 98453-10021,mangaluru,"1,412.50",2025-04-04
+D004,divya K,divya4@Example.com,+91 98454-10028,Belagavi,"1,550.00",2025-05-05
+D005,Sunil Patil,sunil5@Example.com,+91 98455-10035,,"1,687.50",2025-06-06
+D006,anita SHETTY,anita6@Example.com,+91 98456-10042,Shivamogga,"1,825.00",2025-07-07
+D007,Kiran gowda,kiran7@Example.com,+91 98457-10049,Tumakuru,,2025-08-08
+D008,pooja HEGDE,pooja8@Example.com,+91 98458-10056,bengaluru,"2,100.00",2025-09-09
+D009,Naveen raj,naveen9@Example.com,+91 98459-10063,Mysuru,"2,237.50",2025-10-10
+D010,Lakshmi DEVI,lakshmi10@Example.com,+91 98460-10070,,"2,375.00",2025-11-11
+D011,Harish babu,harish11@Example.com,+91 98461-10077,mangaluru,"2,512.50",2025-12-12
+D012,sneha R,sneha12@Example.com,+91 98462-10084,Belagavi,"2,650.00",2025-01-13
+D013,Vikram ADIGA,vikram13@Example.com,+91 98463-10091,udupi,"2,787.50",2025-02-14
+D014,Rekha m,rekha14@Example.com,+91 98464-10098,Shivamogga,,2025-03-15
+D015,Prakash JOSHI,prakash15@Example.com,+91 98465-10105,,"3,062.50",2025-04-16
+D016,Asha bhat,asha16@Example.com,+91 98466-10112,bengaluru,"3,200.00",2025-05-17
+D017,Manoj kamath,manoj17@Example.com,+91 98467-10119,Mysuru,"3,337.50",2025-06-18
+D018,Shruti PAI,shruti18@Example.com,+91 98468-10126,HUBBALLI,"3,475.00",2025-07-19
+D019,Deepak nayak,deepak19@Example.com,+91 98469-10133,mangaluru,"3,612.50",2025-08-20
+D020,Chitra S,chitra20@Example.com,+91 98470-10140,,"3,750.00",2025-09-21
+D003,ARJUN rao,arjun3@Example.com,+91 98453-10021,mangaluru,"1,412.50",2025-04-04
+D007,Kiran gowda,kiran7@Example.com,+91 98457-10049,Tumakuru,,2025-08-08
+D011,Harish babu,harish11@Example.com,+91 98461-10077,mangaluru,"2,512.50",2025-12-12
+D021,Ganesh murthy,ravi.at.example.com,+91 98471-10147,udupi,"3,887.50",2025-10-22
+D022,,bhavya22@Example.com,+91 98472-10154,Shivamogga,"4,025.00",2025-11-23
+D023,Rohit sharma,rohit23@Example.com,12345,Tumakuru,"4,162.50",2025-12-24
+D024,Kavya LAKSHMI,kavya24@Example.com,+91 98474-10168,bengaluru,abc,2025-01-25
+D025,Suresh KULKARNI,suresh25@Example.com,+91 98475-10175,Mysuru,"4,437.50",31/02/2025
+,Tejas gowda,tejas26@Example.com,+91 98476-10182,HUBBALLI,"4,575.00",2025-03-27
+D027,Nandini rao,,+91 98477-10189,mangaluru,"4,712.50",2025-04-01

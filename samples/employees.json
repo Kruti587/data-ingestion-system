@@ -1,0 +1,52 @@
+{
+  "Employees": [
+    {
+      "id": "E001",
+      "Name": "Ramesh Kumar",
+      "Age": 28,
+      "Gender": "Male",
+      "Department": "IT",
+      "Designation": "Software Developer",
+      "Salary": 45000,
+      "Email": "ramesh@example.com",
+      "JoiningDate": "2023-06-15",
+      "Address": {
+        "City": "Bangalore",
+        "State": "Karnataka",
+        "Country": "India"
+      }
+    },
+    {
+      "id": "E002",
+      "Name": "Priya Sharma",
+      "Age": 31,
+      "Gender": "Female",
+      "Department": "Analytics",
+      "Designation": "Data Analyst",
+      "Salary": 52000,
+      "Email": "priya@example.com",
+      "JoiningDate": "2022-09-10",
+      "Address": {
+        "City": "Mysuru",
+        "State": "Karnataka",
+        "Country": "India"
+      }
+    },
+    {
+      "id": "E003",
+      "Name": "Arjun Rao",
+      "Age": 26,
+      "Gender": "Male",
+      "Department": "Operations",
+      "Designation": "Systems Engineer",
+      "Salary": 41000,
+      "Email": "arjun@example.com",
+      "JoiningDate": "2024-01-20",
+      "Address": {
+        "City": "Hubballi",
+        "State": "Karnataka",
+        "Country": "India"
+      }
+    }
+  ]
+}

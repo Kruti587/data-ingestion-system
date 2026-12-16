@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: data-ingestion-system
+    runtime: docker
+    plan: free
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ingestion-db
+          property: connectionString
+      - key: DB_USER
+        fromDatabase:
+          name: ingestion-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: ingestion-db
+          property: password
+      - key: DB_HOST
+        fromDatabase:
+          name: ingestion-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: ingestion-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: ingestion-db
+          property: database
+
+databases:
+  - name: ingestion-db
+    databaseName: ingestion_db
+    user: ingest_user
+    plan: free

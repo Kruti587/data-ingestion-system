@@ -1,0 +1,13 @@
+customer_id|name|email|phone|city|amount|order_date
+T001|ravi KUMAR|ravi1@Example.com|+91 98451-10007|Mysuru|1137.50|2025-02-02
+T002|Meera nair|meera2@Example.com|+91 98452-10014|HUBBALLI|1275.00|2025-03-03
+T003|ARJUN rao|arjun3@Example.com|+91 98453-10021|mangaluru|1412.50|2025-04-04
+T004|divya K|divya4@Example.com|+91 98454-10028|Belagavi|1550.00|2025-05-05
+T005|Sunil Patil|sunil5@Example.com|+91 98455-10035|udupi|1687.50|2025-06-06
+T006|anita SHETTY|anita6@Example.com|+91 98456-10042|Shivamogga|1825.00|2025-07-07
+T007|Kiran gowda|kiran7@Example.com|+91 98457-10049|Tumakuru|1962.50|2025-08-08
+T008|pooja HEGDE|pooja8@Example.com|+91 98458-10056|bengaluru|2100.00|2025-09-09
+T009|Naveen raj|naveen9@Example.com|+91 98459-10063|Mysuru|2237.50|2025-10-10
+T010|Lakshmi DEVI|lakshmi10@Example.com|+91 98460-10070|HUBBALLI|2375.00|2025-11-11
+T011|Harish babu|harish11@Example.com|+91 98461-10077|mangaluru|2512.50|2025-12-12
+T012|Txt Bad|txt-bad@@example.com|9845099999|Udupi|300|2025-06-06

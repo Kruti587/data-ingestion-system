@@ -1,0 +1,15 @@
+[Unit]
+Description=Data Ingestion System (Spring Boot)
+After=network.target postgresql.service
+
+[Service]
+User=dataingestion
+Group=dataingestion
+WorkingDirectory=/opt/dataingestion
+ExecStart=/usr/bin/java -Xms256m -Xmx1g -jar /opt/dataingestion/data-ingestion.jar --spring.config.additional-location=file:/etc/dataingestion/
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

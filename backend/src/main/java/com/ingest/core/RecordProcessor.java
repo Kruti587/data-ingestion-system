@@ -31,7 +31,7 @@ public final class RecordProcessor {
         public boolean ok() { return errors.isEmpty(); }
     }
 
-    private static final Pattern EMAIL =
+    public static final Pattern EMAIL =
             Pattern.compile("^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}$");
 
     private static final DateTimeFormatter[] DATE_FORMATS = {
@@ -137,14 +137,14 @@ public final class RecordProcessor {
         return r;
     }
 
-    static LocalDate parseDate(String s) {
+    public static LocalDate parseDate(String s) {
         for (DateTimeFormatter f : DATE_FORMATS) {
             try { return LocalDate.parse(s, f); } catch (DateTimeParseException ignored) { }
         }
         return null;
     }
 
-    static String titleCase(String s) {
+    public static String titleCase(String s) {
         StringBuilder sb = new StringBuilder();
         for (String w : s.trim().split("\\s+")) {
             if (w.isEmpty()) continue;

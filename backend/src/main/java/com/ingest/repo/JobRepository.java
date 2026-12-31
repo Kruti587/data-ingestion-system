@@ -34,11 +34,63 @@ public class JobRepository {
     }
 
     public long createJob(String sourceName, String sourceType) {
+        return createJob(sourceName, sourceType, null, "system");
+    }
+
+    public long createJob(String sourceName, String sourceType, String fileHash, String uploadedBy) {
         String name = sourceName.length() > 500 ? sourceName.substring(0, 500) : sourceName;
         Long id = jdbc.queryForObject(
-                "INSERT INTO ingestion_job(source_name, source_type, status) VALUES (?,?, 'RECEIVED') RETURNING id",
-                Long.class, name, sourceType);
+                "INSERT INTO ingestion_job(source_name, source_type, status, file_hash, uploaded_by) "
+              + "VALUES (?,?, 'RECEIVED', ?, ?) RETURNING id",
+                Long.class, name, sourceType, fileHash, uploadedBy);
         return id == null ? -1 : id;
+    }
+
+    public List<java.util.Map<String, Object>> findDuplicateJobsByHash(String fileHash) {
+        if (fileHash == null || fileHash.isBlank()) return List.of();
+        return jdbc.queryForList(
+                "SELECT id, source_name, status, started_at FROM ingestion_job "
+              + "WHERE file_hash = ? AND status NOT IN ('FAILED', 'ROLLED_BACK') ORDER BY id DESC LIMIT 1",
+                fileHash);
+    }
+
+    @Transactional
+    public int rollbackJob(long jobId) {
+        int removedGeneric = jdbc.update("DELETE FROM ingested_record WHERE job_id = ?", jobId);
+        int removedCust = jdbc.update("DELETE FROM customer_data WHERE job_id = ?", jobId);
+        int totalRemoved = removedGeneric + removedCust;
+        jdbc.update("UPDATE ingestion_job SET status = 'ROLLED_BACK', loaded_records = 0, "
+                  + "message = COALESCE(message, '') || ' [Rolled back ' || ? || ' record(s)]', "
+                  + "finished_at = COALESCE(finished_at, now()) WHERE id = ?",
+                totalRemoved, jobId);
+        log(jobId, "WARN", "LOAD", "Batch rolled back: removed " + totalRemoved + " record(s) from database");
+        return totalRemoved;
+    }
+
+    public int updateGenericRecord(long recordId, String payloadJson) {
+        return jdbc.update("UPDATE ingested_record SET payload = ?::jsonb WHERE id = ?", payloadJson, recordId);
+    }
+
+    public int deleteGenericRecord(long recordId) {
+        return jdbc.update("DELETE FROM ingested_record WHERE id = ?", recordId);
+    }
+
+    public int deleteColumn(long jobId, String columnName) {
+        if (jobId > 0) {
+            return jdbc.update("UPDATE ingested_record SET payload = payload - ? WHERE job_id = ?", columnName, jobId);
+        }
+        return jdbc.update("UPDATE ingested_record SET payload = payload - ?", columnName);
+    }
+
+    public void deleteFailedRow(long jobId, int rowNo) {
+        jdbc.update("DELETE FROM failed_record WHERE job_id = ? AND row_no = ?", jobId, rowNo);
+    }
+
+    public void updateJobAfterRetry(long jobId, int addedLoaded, int addedDups, int remainingFailed) {
+        String status = remainingFailed > 0 ? "COMPLETED_WITH_ERRORS" : "COMPLETED";
+        jdbc.update("UPDATE ingestion_job SET loaded_records = loaded_records + ?, "
+                  + "duplicate_records = duplicate_records + ?, failed_records = ?, status = ? WHERE id = ?",
+                addedLoaded, addedDups, remainingFailed, status, jobId);
     }
 
     public void setStatus(long jobId, String status, String message) {

@@ -1,7 +1,11 @@
 package com.ingest.web;
 
 import com.ingest.extract.TextParsers;
+import com.ingest.repo.AuditRepository;
+import com.ingest.repo.JobRepository;
 import com.ingest.service.ReportService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -9,11 +13,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,10 +33,14 @@ public class MonitorController {
 
     private final JdbcTemplate jdbc;
     private final ReportService reports;
+    private final JobRepository repo;
+    private final AuditRepository audit;
 
-    public MonitorController(JdbcTemplate jdbc, ReportService reports) {
+    public MonitorController(JdbcTemplate jdbc, ReportService reports, JobRepository repo, AuditRepository audit) {
         this.jdbc = jdbc;
         this.reports = reports;
+        this.repo = repo;
+        this.audit = audit;
     }
 
     @GetMapping("/health")
@@ -117,6 +127,7 @@ public class MonitorController {
                     String.valueOf(r.get("payload")),
                     new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {});
             cols.addAll(parsed.keySet());
+            parsed.put("_id", r.get("id"));
             parsed.put("_source_type", r.get("source_type"));
             parsed.put("_job_id", r.get("job_id"));
             rows.add(parsed);
@@ -131,6 +142,68 @@ public class MonitorController {
         out.put("columns", new java.util.ArrayList<>(cols));
         out.put("rows", rows);
         return out;
+    }
+
+    @PutMapping("/data/records/{id}")
+    public Map<String, Object> updateRecord(@PathVariable long id, @RequestBody Map<String, Object> payload, HttpServletRequest req) throws Exception {
+        Map<String, Object> clean = new LinkedHashMap<>(payload);
+        clean.remove("_id");
+        clean.remove("_source_type");
+        clean.remove("_job_id");
+        String json = TextParsers.MAPPER.writeValueAsString(clean);
+        int updated = repo.updateGenericRecord(id, json);
+        String[] actor = actorOf(req);
+        audit.record(actor[0], actor[1], "EDIT_RECORD", "record#" + id, "Updated fields in ingested_record");
+        return Map.of("updated", updated);
+    }
+
+    @DeleteMapping("/data/records/{id}")
+    public Map<String, Object> deleteRecord(@PathVariable long id, HttpServletRequest req) {
+        int deleted = repo.deleteGenericRecord(id);
+        String[] actor = actorOf(req);
+        audit.record(actor[0], actor[1], "DELETE_RECORD", "record#" + id, "Deleted row from ingested_record");
+        return Map.of("deleted", deleted);
+    }
+
+    @DeleteMapping("/data/columns")
+    public Map<String, Object> deleteColumn(@RequestParam(defaultValue = "0") long jobId,
+                                            @RequestParam String name,
+                                            HttpServletRequest req) {
+        if (name == null || name.isBlank()) throw new IllegalArgumentException("Column name is required");
+        int updated = repo.deleteColumn(jobId, name);
+        String[] actor = actorOf(req);
+        audit.record(actor[0], actor[1], "DELETE_COLUMN", (jobId > 0 ? "job#" + jobId : "all") + ":" + name,
+                "Removed column '" + name + "' from " + updated + " record(s)");
+        return Map.of("updated", updated, "column", name);
+    }
+
+    @DeleteMapping("/jobs/{id}")
+    public Map<String, Object> rollbackJob(@PathVariable long id, HttpServletRequest req) {
+        int removed = repo.rollbackJob(id);
+        String[] actor = actorOf(req);
+        audit.record(actor[0], actor[1], "ROLLBACK_JOB", "job#" + id, "Removed " + removed + " loaded record(s)");
+        return Map.of("status", "ROLLED_BACK", "removed", removed);
+    }
+
+    @GetMapping("/jobs/{id}/failed/csv")
+    public ResponseEntity<byte[]> failedCsv(@PathVariable long id) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT row_no, error_reason, raw_data FROM failed_record WHERE job_id=? ORDER BY row_no", id);
+        StringBuilder sb = new StringBuilder("row_no,error_reason,raw_data\n");
+        for (Map<String, Object> r : rows) {
+            sb.append(r.get("row_no")).append(',')
+              .append(csvEscape(String.valueOf(r.get("error_reason")))).append(',')
+              .append(csvEscape(String.valueOf(r.get("raw_data")))).append('\n');
+        }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"failed-records-job-" + id + ".csv\"")
+                .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    @GetMapping("/audit")
+    public List<Map<String, Object>> auditLog(@RequestParam(defaultValue = "100") int limit) {
+        return audit.recent(limit);
     }
 
     /** REPORT GENERATION: format = xlsx | pdf */
@@ -156,8 +229,23 @@ public class MonitorController {
 
     /** Demo helper: wipe all ingested data so a demo can be repeated from a clean state. */
     @DeleteMapping("/data")
-    public Map<String, String> reset() {
+    public Map<String, String> reset(HttpServletRequest req) {
         jdbc.execute("TRUNCATE TABLE ingested_record, customer_data, failed_record, ingestion_log, ingestion_job RESTART IDENTITY CASCADE");
+        String[] actor = actorOf(req);
+        audit.record(actor[0], actor[1], "RESET_ALL", "database", "Cleared all ingested data and job history");
         return Map.of("status", "All ingested data cleared");
+    }
+
+    private static String csvEscape(String s) {
+        return "\"" + (s == null ? "" : s.replace("\"", "\"\"")) + "\"";
+    }
+
+    private static String[] actorOf(HttpServletRequest req) {
+        HttpSession s = req.getSession(false);
+        if (s == null) return new String[]{"system", "SYSTEM"};
+        return new String[]{
+                String.valueOf(s.getAttribute(AuthController.SESSION_USER)),
+                String.valueOf(s.getAttribute(AuthController.SESSION_ROLE))
+        };
     }
 }

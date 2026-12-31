@@ -1,5 +1,6 @@
 package com.ingest.web;
 
+import com.ingest.repo.AuditRepository;
 import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -30,19 +31,27 @@ public class AuthController {
     public record LoginRequest(String username, String password) { }
 
     private final JdbcTemplate jdbc;
+    private final AuditRepository audit;
 
-    public AuthController(JdbcTemplate jdbc) {
+    public AuthController(JdbcTemplate jdbc, AuditRepository audit) {
         this.jdbc = jdbc;
+        this.audit = audit;
     }
 
     @PostConstruct
-    public void seedDefaultAdmin() {
-        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM app_user", Integer.class);
-        if (count != null && count == 0) {
+    public void seedDefaultUsers() {
+        Integer adminCount = jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE username = ?", Integer.class,
+                System.getenv().getOrDefault("APP_AUTH_USER", "admin"));
+        if (adminCount != null && adminCount == 0) {
             String user = System.getenv().getOrDefault("APP_AUTH_USER", "admin");
             String pass = System.getenv().getOrDefault("APP_AUTH_PASS", "admin123");
             jdbc.update("INSERT INTO app_user(username, password_hash, role) VALUES (?,?,?)",
                     user, hashPassword(pass), "ADMIN");
+        }
+        Integer studentCount = jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE username = 'student'", Integer.class);
+        if (studentCount != null && studentCount == 0) {
+            jdbc.update("INSERT INTO app_user(username, password_hash, role) VALUES (?,?,?)",
+                    "student", hashPassword("student123"), "STUDENT");
         }
     }
 
@@ -62,13 +71,19 @@ public class AuthController {
         HttpSession session = httpReq.getSession(true);
         session.setAttribute(SESSION_USER, username);
         session.setAttribute(SESSION_ROLE, role);
+        audit.record(username, role, "LOGIN", "session", "User signed in");
         return ResponseEntity.ok(Map.of("authenticated", true, "username", username, "role", role));
     }
 
     @PostMapping("/logout")
     public Map<String, Object> logout(HttpServletRequest httpReq) {
         HttpSession session = httpReq.getSession(false);
-        if (session != null) session.invalidate();
+        if (session != null) {
+            Object u = session.getAttribute(SESSION_USER);
+            Object r = session.getAttribute(SESSION_ROLE);
+            if (u != null) audit.record(String.valueOf(u), String.valueOf(r), "LOGOUT", "session", "User signed out");
+            session.invalidate();
+        }
         return Map.of("authenticated", false);
     }
 

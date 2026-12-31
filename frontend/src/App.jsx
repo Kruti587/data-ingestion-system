@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Database, FileText, House, LogOut, Menu, Moon, Shield, Sun, Upload } from 'lucide-react';
+import { ClipboardList, Database, House, LogOut, Menu, Moon, Shield, Sun, Upload } from 'lucide-react';
 import { apiFetch, prefetch, useSWR } from './swr';
 import SpecularButton from './SpecularButton';
 import MagicBento from './MagicBento';
@@ -23,8 +23,8 @@ function Icon({ name, size = 18 }) {
 }
 
 const fmtTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '');
-const STATUS_TONE = { COMPLETED: 'ok', COMPLETED_WITH_ERRORS: 'warn', FAILED: 'bad', PROCESSING: 'run', RECEIVED: 'run' };
-const STATUS_TEXT = { COMPLETED: 'Completed', COMPLETED_WITH_ERRORS: 'Completed with errors', FAILED: 'Failed', PROCESSING: 'Processing', RECEIVED: 'Received' };
+const STATUS_TONE = { COMPLETED: 'ok', COMPLETED_WITH_ERRORS: 'warn', FAILED: 'bad', ROLLED_BACK: 'warn', PROCESSING: 'run', RECEIVED: 'run' };
+const STATUS_TEXT = { COMPLETED: 'Completed', COMPLETED_WITH_ERRORS: 'Completed with errors', FAILED: 'Failed', ROLLED_BACK: 'Rolled back', PROCESSING: 'Processing', RECEIVED: 'Received' };
 
 function StatusText({ status }) {
   const tone = STATUS_TONE[status] || '';
@@ -116,7 +116,7 @@ function ExportMenu({ label = 'Export report', xlsxHref, pdfHref, disabled }) {
 }
 
 // ---------- Dashboard ----------
-function Dashboard({ onOpenJob, onGoIngest, onRequestReset, optimisticJobs, theme }) {
+function Dashboard({ onOpenJob, onGoIngest, onRequestReset, optimisticJobs, theme, isAdmin }) {
   const { data: sum, loading: sumLoading, error: sumErr } = useSWR('/api/monitor/summary', 2000);
   const { data: jobs, loading: jobsLoading, error: jobsErr } = useSWR('/api/jobs', 2000);
   const err = sumErr || jobsErr;
@@ -162,15 +162,17 @@ function Dashboard({ onOpenJob, onGoIngest, onRequestReset, optimisticJobs, them
           <p className="subline">Live ingestion status, validation outcomes, and PostgreSQL row counts</p>
         </div>
         <div className="actions-row">
-          <HoldButton
-            variant="red"
-            holdDuration={1200}
-            holdingLabel="Keep holding"
-            completeLabel="Cleared"
-            onHoldComplete={onRequestReset}
-          >
-            Hold to reset
-          </HoldButton>
+          {isAdmin && (
+            <HoldButton
+              variant="red"
+              holdDuration={1200}
+              holdingLabel="Keep holding"
+              completeLabel="Cleared"
+              onHoldComplete={onRequestReset}
+            >
+              Hold to reset
+            </HoldButton>
+          )}
           <SpecularButton
             size="md"
             radius={14}
@@ -269,10 +271,13 @@ function Dashboard({ onOpenJob, onGoIngest, onRequestReset, optimisticJobs, them
 }
 
 // ---------- Ingest ----------
-function Ingest({ onJobStarted, addUndoToast }) {
+function Ingest({ onJobStarted, addUndoToast, onGoDatabase }) {
   const [files, setFiles] = useState([]);
   const [drag, setDrag] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [mapping, setMapping] = useState({});
   const [feedback, setFeedback] = useState(null);
   const [sourceMode, setSourceMode] = useState('database');
   const fileInputRef = useRef();
@@ -281,15 +286,22 @@ function Ingest({ onJobStarted, addUndoToast }) {
     jdbcUrl: 'jdbc:postgresql://localhost:5432/ingestion_db',
     username: 'ingest_user',
     password: '',
-    query: 'SELECT customer_id, full_name AS name, email, phone, city, amount, order_date FROM customer_data LIMIT 5',
+    query: 'SELECT id, record_key, payload::text AS data FROM ingested_record LIMIT 10',
   });
   const [apiUrl, setApiUrl] = useState(`${window.location.origin}/api/sample/customers`);
 
-  const addFiles = (list) => setFiles((prev) => [...prev, ...Array.from(list)]);
+  const addFiles = (list) => {
+    const picked = Array.from(list || []);
+    if (picked.length === 0) return;
+    setFiles((prev) => [...prev, ...picked]);
+    setPreview(null);
+    setMapping({});
+  };
 
   const removeFileAt = (index) => {
     const removed = files[index];
     setFiles((prev) => prev.filter((_, idx) => idx !== index));
+    setPreview(null);
     addUndoToast(`Removed ${removed.name}`, () => {
       setFiles((prev) => {
         const copy = [...prev];
@@ -297,6 +309,25 @@ function Ingest({ onJobStarted, addUndoToast }) {
         return copy;
       });
     });
+  };
+
+  const runPreview = async (file) => {
+    if (!file) return;
+    setPreviewing(true);
+    setFeedback(null);
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res = await apiFetch('/api/preview', { method: 'POST', body: fd });
+      setPreview(res);
+      const initMap = {};
+      (res.headers || []).forEach((h) => { initMap[h] = h; });
+      setMapping(initMap);
+    } catch (e) {
+      setFeedback({ ok: false, text: e.message });
+    } finally {
+      setPreviewing(false);
+    }
   };
 
   const submitFiles = async () => {
@@ -308,11 +339,31 @@ function Ingest({ onJobStarted, addUndoToast }) {
     setFeedback(null);
     const fd = new FormData();
     files.forEach((f) => fd.append('files', f));
+    if (preview && Object.keys(mapping).length > 0) {
+      fd.append('mapping', JSON.stringify(mapping));
+    }
     try {
       const out = await apiFetch('/api/upload', { method: 'POST', body: fd });
       setFiles([]);
-      setFeedback({ ok: true, text: `Started ${out.length} ingestion job(s)` });
-      out.forEach((o, idx) => onJobStarted(o.job_id, o.source, o.type, idx === 0 && out.length === 1));
+      setPreview(null);
+      setMapping({});
+      const dupCount = out.filter((o) => o.duplicateOf).length;
+      setFeedback({
+        ok: true,
+        text: dupCount > 0
+          ? `Started ${out.length} job(s) (${dupCount} matched an earlier file upload)`
+          : `Started ${out.length} ingestion job(s)`,
+      });
+      out.forEach((o, idx) => {
+        if (o.duplicateOf) {
+          toast.add({
+            title: `Duplicate file detected: ${o.source}`,
+            description: `Matches earlier Job #${o.duplicateOf.id} (${o.duplicateOf.source_name})`,
+            duration: 6000,
+          });
+        }
+        onJobStarted(o.job_id, o.source, o.type, idx === 0 && out.length === 1);
+      });
     } catch (e) {
       setFeedback({ ok: false, text: e.message });
     } finally {
@@ -345,6 +396,10 @@ function Ingest({ onJobStarted, addUndoToast }) {
           <h1 className="headline">Ingest data from files, databases, or APIs</h1>
           <p className="subline">Any format is extracted, cleaned, deduplicated, and stored in PostgreSQL</p>
         </div>
+        <button type="button" className="btn hit" onClick={onGoDatabase}>
+          <Database size={16} strokeWidth={1.75} />
+          <span>View Database</span>
+        </button>
       </div>
 
       {feedback && <div className={`banner ${feedback.ok ? 'ok' : 'bad'}`}>{feedback.text}</div>}
@@ -389,8 +444,8 @@ function Ingest({ onJobStarted, addUndoToast }) {
 
           <div className="actions-row" style={{ marginTop: 18 }}>
             <SpecularButton
-              size="lg"
-              radius={18}
+              size="md"
+              radius={14}
               tint="#18181b"
               tintOpacity={1}
               textColor="#fafafa"
@@ -410,7 +465,95 @@ function Ingest({ onJobStarted, addUndoToast }) {
               <Icon name="upload" size={16} />
               <span>{submitting ? 'Uploading...' : 'Upload and ingest'}</span>
             </SpecularButton>
+            {files.length === 1 && (
+              <button
+                type="button"
+                className="btn hit"
+                disabled={previewing || submitting}
+                onClick={() => runPreview(files[0])}
+              >
+                {previewing ? 'Reading preview...' : 'Preview and map columns'}
+              </button>
+            )}
           </div>
+
+          {preview && (
+            <div style={{ marginTop: 20 }}>
+              {preview.duplicateOf && (
+                <div className="banner" style={{ marginBottom: 12 }}>
+                  Duplicate file detected: matches Job #{preview.duplicateOf.id} ({preview.duplicateOf.source_name})
+                </div>
+              )}
+              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>
+                Column mapping ({preview.totalRows} rows in {preview.fileName})
+              </div>
+              <div className="table-wrap" style={{ marginBottom: 14 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Source column</th>
+                      <th>Target database field</th>
+                      <th>Sample value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(preview.headers || []).map((h) => {
+                      const val = mapping[h] ?? h;
+                      const skipped = val === '__skip__';
+                      return (
+                        <tr key={h}>
+                          <td className="mono">{h}</td>
+                          <td>
+                            <div className="actions-row" style={{ gap: 8 }}>
+                              <input
+                                value={skipped ? '' : val}
+                                disabled={skipped}
+                                placeholder={skipped ? 'Skipped' : 'Target field name'}
+                                style={{ height: 34, padding: '0 10px' }}
+                                onChange={(e) => setMapping((m) => ({ ...m, [h]: e.target.value }))}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => setMapping((m) => ({ ...m, [h]: skipped ? h : '__skip__' }))}
+                              >
+                                {skipped ? 'Include' : 'Skip'}
+                              </button>
+                            </div>
+                          </td>
+                          <td className="ellipsis" style={{ color: 'var(--text-muted)' }}>
+                            {preview.rows?.[0]?.[h] || '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Sample rows</div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      {(preview.headers || []).filter((h) => mapping[h] !== '__skip__').map((h) => (
+                        <th key={h}>{mapping[h] || h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(preview.rows || []).slice(0, 5).map((r, i) => (
+                      <tr key={i}>
+                        {(preview.headers || []).filter((h) => mapping[h] !== '__skip__').map((h) => (
+                          <td key={h} className="ellipsis">{r[h] || '—'}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Secondary sources: Database & REST API */}
@@ -484,13 +627,16 @@ function Ingest({ onJobStarted, addUndoToast }) {
 }
 
 // ---------- Database Viewer ----------
-function DataView() {
+function DataView({ isAdmin }) {
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(50);
   const [q, setQ] = useState('');
   const [jobId, setJobId] = useState('');
+  const [live, setLive] = useState(true);
+  const [editingId, setEditingId] = useState(null);
+  const [draft, setDraft] = useState({});
   const path = `/api/data?page=${page}&size=${size}&q=${encodeURIComponent(q)}${jobId ? `&jobId=${jobId}` : ''}`;
-  const { data: res, loading, error } = useSWR(path, 0);
+  const { data: res, loading, error, revalidate } = useSWR(path, live ? 2500 : 0);
 
   const rows = res?.rows || [];
   const total = res?.total || 0;
@@ -500,13 +646,63 @@ function DataView() {
   const jobList = res?.jobs || [];
   const activeJobId = jobId || String(res?.activeJobId || '');
 
+  const startEdit = (r) => {
+    setEditingId(r._id);
+    const copy = {};
+    dynamicCols.forEach((c) => { copy[c] = r[c] != null ? String(r[c]) : ''; });
+    setDraft(copy);
+  };
+
+  const saveEdit = async (id) => {
+    try {
+      await apiFetch(`/api/data/records/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(draft),
+      });
+      setEditingId(null);
+      revalidate();
+      toast.add({ title: `Updated record #${id}`, description: 'Saved to PostgreSQL', duration: 2500 });
+    } catch (e) {
+      toast.add({ title: 'Update failed', description: e.message, duration: 4000 });
+    }
+  };
+
+  const deleteRow = async (id) => {
+    try {
+      await apiFetch(`/api/data/records/${id}`, { method: 'DELETE' });
+      revalidate();
+      toast.add({ title: `Deleted record #${id}`, description: 'Removed from PostgreSQL', duration: 2500 });
+    } catch (e) {
+      toast.add({ title: 'Delete failed', description: e.message, duration: 4000 });
+    }
+  };
+
+  const deleteCol = async (colName) => {
+    try {
+      const targetJob = activeJobId || '0';
+      await apiFetch(`/api/data/columns?jobId=${targetJob}&name=${encodeURIComponent(colName)}`, { method: 'DELETE' });
+      revalidate();
+      toast.add({ title: `Deleted column "${colName}"`, description: 'Updated PostgreSQL records', duration: 2500 });
+    } catch (e) {
+      toast.add({ title: 'Column delete failed', description: e.message, duration: 4000 });
+    }
+  };
+
   return (
     <div className="surface-stack">
       <div className="hero-head">
         <div>
           <h1 className="headline">Central database records</h1>
-          <p className="subline">Cleaned, transformed records stored in PostgreSQL</p>
+          <p className="subline">Live PostgreSQL table explorer across uploaded files</p>
         </div>
+        <button
+          type="button"
+          className={`btn btn-sm ${live ? 'btn-primary' : ''}`}
+          onClick={() => setLive((v) => !v)}
+        >
+          {live ? 'Live sync on' : 'Live sync paused'}
+        </button>
       </div>
 
       {error && <div className="banner">{error}</div>}
@@ -561,33 +757,115 @@ function DataView() {
           </div>
         ) : (
           <div className="table-wrap">
+            {activeJobId === '0' ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Fields</th>
+                    <th>Source</th>
+                    <th>Job</th>
+                    {isAdmin && <th>Actions</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r, idx) => {
+                    const pairs = Object.entries(r).filter(([k]) => !k.startsWith('_'));
+                    return (
+                      <tr key={r._id || idx}>
+                        <td style={{ maxWidth: 680 }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px' }}>
+                            {pairs.map(([k, v]) => (
+                              <span key={k} style={{ fontSize: 13 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>{k}:</span>{' '}
+                                <span className="tnum">{v != null && v !== '' ? String(v) : '—'}</span>
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td>{r._source_type}</td>
+                        <td className="tnum">#{r._job_id}</td>
+                        {isAdmin && (
+                          <td>
+                            <button type="button" className="btn btn-sm" onClick={() => deleteRow(r._id)}>Delete</button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                  {rows.length === 0 && (
+                    <tr>
+                      <td colSpan={isAdmin ? 4 : 3} className="empty-state">No records loaded yet</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            ) : (
             <table>
               <thead>
                 <tr>
                   {dynamicCols.map((c) => <th key={c}>{c}</th>)}
                   <th>Source</th>
                   <th>Job</th>
+                  {isAdmin && <th>Actions</th>}
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, idx) => (
-                  <tr key={idx}>
-                    {dynamicCols.map((c) => (
-                      <td key={c} className="ellipsis tnum" title={String(r[c] ?? '')}>
-                        {r[c] != null ? String(r[c]) : '—'}
-                      </td>
-                    ))}
-                    <td>{r._source_type}</td>
-                    <td className="tnum">#{r._job_id}</td>
-                  </tr>
-                ))}
+                {rows.map((r, idx) => {
+                  const isEditing = editingId === r._id;
+                  return (
+                    <tr key={r._id || idx}>
+                      {dynamicCols.map((c) => (
+                        <td key={c} className="ellipsis tnum" title={String(r[c] ?? '')}>
+                          {isEditing ? (
+                            <div className="actions-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                              <input
+                                value={draft[c] ?? ''}
+                                style={{ height: 32, padding: '0 8px', minWidth: 96 }}
+                                onChange={(e) => setDraft((d) => ({ ...d, [c]: e.target.value }))}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ padding: '2px 6px', fontSize: 11 }}
+                                title="Clear value"
+                                onClick={() => setDraft((d) => { const n = { ...d }; delete n[c]; return n; })}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          ) : (
+                            r[c] != null && r[c] !== '' ? String(r[c]) : '—'
+                          )}
+                        </td>
+                      ))}
+                      <td>{r._source_type}</td>
+                      <td className="tnum">#{r._job_id}</td>
+                      {isAdmin && (
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          {isEditing ? (
+                            <div className="actions-row" style={{ gap: 6 }}>
+                              <button type="button" className="btn btn-sm btn-primary" onClick={() => saveEdit(r._id)}>Save</button>
+                              <button type="button" className="btn btn-sm" onClick={() => setEditingId(null)}>Cancel</button>
+                            </div>
+                          ) : (
+                            <div className="actions-row" style={{ gap: 6 }}>
+                              <button type="button" className="btn btn-sm" onClick={() => startEdit(r)}>Edit</button>
+                              <button type="button" className="btn btn-sm" onClick={() => deleteRow(r._id)}>Delete</button>
+                            </div>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={Math.max(1, dynamicCols.length + 2)} className="empty-state">No records loaded yet</td>
+                    <td colSpan={Math.max(1, dynamicCols.length + (isAdmin ? 3 : 2))} className="empty-state">No records loaded yet</td>
                   </tr>
                 )}
               </tbody>
             </table>
+            )}
           </div>
         )}
 
@@ -604,13 +882,80 @@ function DataView() {
 }
 
 // ---------- Swipe-to-dismiss Job Sheet ----------
-function JobSheet({ jobId, onClose }) {
-  const { data: job, loading } = useSWR(jobId ? `/api/jobs/${jobId}` : null, 1500);
-  const { data: logs } = useSWR(jobId ? `/api/jobs/${jobId}/logs` : null, 1500);
-  const { data: failed } = useSWR(jobId ? `/api/jobs/${jobId}/failed` : null, 1500);
+function JobSheet({ jobId, onClose, isAdmin }) {
+  const { data: job, loading, revalidate: reloadJob } = useSWR(jobId ? `/api/jobs/${jobId}` : null, 1500);
+  const { data: logs, revalidate: reloadLogs } = useSWR(jobId ? `/api/jobs/${jobId}/logs` : null, 1500);
+  const { data: failed, revalidate: reloadFailed } = useSWR(jobId ? `/api/jobs/${jobId}/failed` : null, 1500);
 
   const [dragX, setDragX] = useState(0);
+  const [editingFailed, setEditingFailed] = useState(null);
+  const [failedDraft, setFailedDraft] = useState({});
+  const [retrying, setRetrying] = useState(false);
+  const [rollingBack, setRollingBack] = useState(false);
   const startX = useRef(null);
+  const fixRef = useRef(null);
+
+  const openFailedEditor = (f) => {
+    try {
+      const parsed = JSON.parse(f.raw_data);
+      setEditingFailed(f.row_no);
+      setFailedDraft(parsed);
+      setTimeout(() => fixRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 40);
+    } catch {
+      toast.add({ title: 'Cannot parse row', description: 'Raw payload is not JSON', duration: 3000 });
+    }
+  };
+
+  const submitRetry = async () => {
+    if (editingFailed == null) return;
+    setRetrying(true);
+    try {
+      const res = await apiFetch(`/api/jobs/${jobId}/retry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rows: [{ rowNo: editingFailed, data: failedDraft }] }),
+      });
+      if (res.stillFailed && res.stillFailed.length > 0) {
+        toast.add({
+          title: 'Row still invalid',
+          description: res.stillFailed[0].reason,
+          duration: 5000,
+        });
+      } else {
+        setEditingFailed(null);
+        reloadJob();
+        reloadLogs();
+        reloadFailed();
+        toast.add({
+          title: 'Row corrected and loaded',
+          description: `${res.loaded} loaded, ${res.duplicates} duplicate(s)`,
+          duration: 3500,
+        });
+      }
+    } catch (e) {
+      toast.add({ title: 'Retry failed', description: e.message, duration: 4000 });
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const doRollback = async () => {
+    setRollingBack(true);
+    try {
+      const res = await apiFetch(`/api/jobs/${jobId}`, { method: 'DELETE' });
+      reloadJob();
+      reloadLogs();
+      toast.add({
+        title: `Job #${jobId} rolled back`,
+        description: `Removed ${res.removed} record(s) from PostgreSQL`,
+        duration: 4000,
+      });
+    } catch (e) {
+      toast.add({ title: 'Rollback failed', description: e.message, duration: 4000 });
+    } finally {
+      setRollingBack(false);
+    }
+  };
 
   const onPointerDown = (e) => {
     if (e.target.closest('button, a, input, textarea')) return;
@@ -649,6 +994,18 @@ function JobSheet({ jobId, onClose }) {
             {job && <p className="subline">{job.source_name}</p>}
           </div>
           <div className="actions-row">
+            {isAdmin && job && job.loaded_records > 0 && job.status !== 'ROLLED_BACK' && (
+              <HoldButton
+                variant="red"
+                holdDuration={1000}
+                holdingLabel="Keep holding"
+                completeLabel="Rolled back"
+                disabled={running || rollingBack}
+                onHoldComplete={doRollback}
+              >
+                Hold to rollback
+              </HoldButton>
+            )}
             <ExportMenu
               label="Export"
               disabled={running}
@@ -709,24 +1066,64 @@ function JobSheet({ jobId, onClose }) {
           </div>
 
           <div className="surface">
-            <h3 style={{ margin: '0 0 10px', fontSize: 16 }}>Rejected records ({(failed || []).length})</h3>
+            <div className="actions-row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+              <h3 style={{ margin: 0, fontSize: 16 }}>Rejected records ({(failed || []).length})</h3>
+              {(failed || []).length > 0 && (
+                <a className="btn btn-sm" href={`/api/jobs/${jobId}/failed/csv`}>
+                  Download failed CSV
+                </a>
+              )}
+            </div>
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Row</th><th>Reason</th><th>Raw payload</th></tr></thead>
+                <thead><tr><th>Row</th><th>Reason</th><th>Raw payload</th><th></th></tr></thead>
                 <tbody>
                   {(failed || []).map((f, i) => (
                     <tr key={i}>
                       <td className="tnum">{f.row_no}</td>
                       <td>{f.error_reason}</td>
                       <td className="mono">{f.raw_data}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button type="button" className="btn btn-sm" onClick={() => openFailedEditor(f)}>
+                          Fix &amp; retry
+                        </button>
+                      </td>
                     </tr>
                   ))}
                   {(!failed || failed.length === 0) && (
-                    <tr><td colSpan="3" className="empty-state">No rejected records</td></tr>
+                    <tr><td colSpan="4" className="empty-state">No rejected records</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
+
+            {editingFailed != null && (
+              <div ref={fixRef} style={{ marginTop: 16, padding: 16, borderRadius: 12, background: 'var(--surface-subtle)' }}>
+                <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>
+                  Fix row #{editingFailed} and retry
+                </div>
+                <div className="form-row-2">
+                  {Object.keys(failedDraft).map((k) => (
+                    <label key={k} className="field" style={{ marginBottom: 8 }}>
+                      <span className="field-label">{k}</span>
+                      <input
+                        style={{ background: 'var(--surface)' }}
+                        value={failedDraft[k] ?? ''}
+                        onChange={(e) => setFailedDraft((d) => ({ ...d, [k]: e.target.value }))}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="actions-row" style={{ marginTop: 8 }}>
+                  <button type="button" className="btn btn-sm btn-primary" disabled={retrying} onClick={submitRetry}>
+                    {retrying ? 'Retrying...' : 'Save & retry row'}
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setEditingFailed(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </aside>
@@ -734,16 +1131,75 @@ function JobSheet({ jobId, onClose }) {
   );
 }
 
-// ---------- Privacy Policy & Terms ----------
-function PrivacyView() {
+// ---------- Audit Log (Admin) ----------
+function AuditView() {
+  const { data: logs, loading, error } = useSWR('/api/audit?limit=100', 3000);
+  const rows = logs || [];
+
   return (
     <div className="surface-stack">
       <div className="hero-head">
         <div>
-          <h1 className="headline">Privacy Policy</h1>
-          <p className="subline">Aligned with the Digital Personal Data Protection Act, 2023</p>
+          <h1 className="headline">Audit trail</h1>
+          <p className="subline">User logins, uploads, row edits, rollbacks, and resets</p>
         </div>
       </div>
+
+      {error && <div className="banner">{error}</div>}
+
+      <div className="surface">
+        {loading && rows.length === 0 ? (
+          <div className="blurhash-box">
+            <div className="skeleton" style={{ height: 22, width: '35%', marginBottom: 14 }} />
+            <div className="skeleton" style={{ height: 36, width: '100%' }} />
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>User</th>
+                  <th>Role</th>
+                  <th>Action</th>
+                  <th>Target</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td className="tnum" style={{ whiteSpace: 'nowrap' }}>{fmtTime(r.created_at)}</td>
+                    <td>{r.username}</td>
+                    <td>{r.role}</td>
+                    <td className="tnum">{r.action}</td>
+                    <td className="mono">{r.target || '—'}</td>
+                    <td>{r.details || '—'}</td>
+                  </tr>
+                ))}
+                {rows.length === 0 && (
+                  <tr><td colSpan="6" className="empty-state">No audit events recorded yet</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Legal (Privacy Policy & Terms) ----------
+function LegalView() {
+  return (
+    <div className="surface-stack">
+      <div className="hero-head">
+        <div>
+          <h1 className="headline">Privacy Policy and Terms</h1>
+          <p className="subline">Designed with the Digital Personal Data Protection Act, 2023 principles in mind</p>
+        </div>
+      </div>
+
       <div className="surface" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div>
           <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Notice and Lawful Purpose</h2>
@@ -752,66 +1208,27 @@ function PrivacyView() {
           </p>
         </div>
         <div>
-          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Data Minimization and Accuracy</h2>
+          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Data Handling and Accuracy</h2>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            Only the required customer fields are standardized and stored in the central database. Records that fail format checks are logged with their error reason so operators can correct inaccuracies or remove invalid entries.
+            Validated fields from uploaded sources are standardized and stored in the central PostgreSQL database. Records that fail format checks are logged with their error reason so operators can audit inaccuracies, correct them, or remove invalid entries.
           </p>
         </div>
         <div>
-          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Security Safeguards</h2>
+          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Security Safeguards and Audit</h2>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            Access to the application requires authenticated operator sessions backed by salted password hashing. External database credentials entered for ingestion are used solely to execute the requested read-only query and are not stored.
+            Access requires authenticated operator sessions backed by salted password hashing and role-based permissions. External database credentials entered for ingestion are used solely to execute the requested read-only query and are not stored. User actions are recorded in the audit log.
           </p>
         </div>
         <div>
-          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Storage Limitation and Erasure</h2>
+          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Retention, Rollback, and Erasure</h2>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            Ingested records are retained only as long as required for operational processing and audit reporting. Operators can erase all stored customer records and job history at any time using the Reset data action on the Dashboard.
+            Ingested records are retained only as long as required for operational processing and reporting. Administrators can roll back individual upload batches or erase all stored records and job history at any time.
           </p>
         </div>
         <div>
-          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Data Principal Rights and Grievance Redressal</h2>
+          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Authorized Use and Fiduciary Obligations</h2>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            Individuals whose data is processed have the right to request access, correction, completion, updating, or erasure of their personal data, and to raise grievances with the designated Data Protection Officer or system administrator.
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function TermsView() {
-  return (
-    <div className="surface-stack">
-      <div className="hero-head">
-        <div>
-          <h1 className="headline">Terms and Conditions</h1>
-          <p className="subline">Operational responsibilities and compliance requirements</p>
-        </div>
-      </div>
-      <div className="surface" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div>
-          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Authorized Use</h2>
-          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            This platform is restricted to authorized operators. Every operator is responsible for verifying that all uploaded files, external database sources, and API endpoints are accessed with proper legal authority and in compliance with the Digital Personal Data Protection Act, 2023.
-          </p>
-        </div>
-        <div>
-          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Data Fiduciary Obligations</h2>
-          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            Operators must process personal data only for the specified purpose, maintain data accuracy, prevent unauthorized sharing or disclosure, and promptly honor valid correction or erasure requests.
-          </p>
-        </div>
-        <div>
-          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Source Restrictions</h2>
-          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            Database ingestion is limited to read-only queries. Files exceeding configured size limits or containing unsupported formats are automatically rejected during validation.
-          </p>
-        </div>
-        <div>
-          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Audit and Reporting</h2>
-          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            All ingestion runs, validation outcomes, and error logs are recorded for traceability. Exported Excel and PDF reports reflect the system state at the time of download and must be handled securely.
+            Operators must verify legal authority before ingesting external files, databases, or APIs, prevent unauthorized disclosure, and handle exported Excel and PDF reports securely.
           </p>
         </div>
       </div>
@@ -821,10 +1238,18 @@ function TermsView() {
 
 // ---------- Login Screen ----------
 function LoginScreen({ onSuccess }) {
+  const [roleTab, setRoleTab] = useState('ADMIN');
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+
+  const selectRole = (role) => {
+    setRoleTab(role);
+    setUsername(role === 'ADMIN' ? 'admin' : 'student');
+    setPassword('');
+    setErr('');
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -847,8 +1272,26 @@ function LoginScreen({ onSuccess }) {
   return (
     <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit}>
-        <h1 className="headline" style={{ fontSize: 22, marginBottom: 20 }}>Sign in</h1>
-        {err && <div className="banner" style={{ marginBottom: 14, background: '#f4f4f5' }}>{err}</div>}
+        <h1 className="headline" style={{ fontSize: 22, marginBottom: 16 }}>Sign in</h1>
+        <div className="source-tabs" style={{ marginBottom: 16 }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${roleTab === 'ADMIN' ? 'btn-primary' : ''}`}
+            style={{ flex: 1 }}
+            onClick={() => selectRole('ADMIN')}
+          >
+            Admin
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${roleTab === 'STUDENT' ? 'btn-primary' : ''}`}
+            style={{ flex: 1 }}
+            onClick={() => selectRole('STUDENT')}
+          >
+            Student
+          </button>
+        </div>
+        {err && <div className="banner" style={{ marginBottom: 14 }}>{err}</div>}
         <label className="field">
           <span className="field-label">Username</span>
           <input value={username} autoComplete="username" onChange={(e) => setUsername(e.target.value)} />
@@ -1047,26 +1490,26 @@ export default function App() {
     setUser(null);
   }, []);
 
+  const isAdmin = String(user?.role || '').toUpperCase() === 'ADMIN';
+
   const menuItems = useMemo(() => [
     { id: 'dashboard', label: 'Dashboard', icon: House },
     { id: 'ingest', label: 'Ingest', icon: Upload },
     { id: 'data', label: 'Database', icon: Database },
-    { id: 'theme', label: theme === 'dark' ? 'Light' : 'Dark', icon: theme === 'dark' ? Sun : Moon },
-    { id: 'privacy', label: 'Privacy', icon: Shield },
-    { id: 'terms', label: 'Terms', icon: FileText },
+    ...(isAdmin ? [{ id: 'audit', label: 'Audit', icon: ClipboardList }] : []),
+    { id: 'legal', label: 'Legal', icon: Shield },
     { id: 'signout', label: 'Sign out', icon: LogOut },
-  ], [theme]);
+  ], [isAdmin]);
 
-  const handleMenuSelect = useCallback((item, originEl) => {
-    if (item.id === 'dashboard' || item.id === 'ingest' || item.id === 'data' || item.id === 'privacy' || item.id === 'terms') {
+  const handleMenuSelect = useCallback((item) => {
+    if (['dashboard', 'ingest', 'data', 'audit', 'legal'].includes(item.id)) {
       switchTab(item.id);
       if (item.id === 'data') prefetch('/api/data?page=0&size=50&q=');
-    } else if (item.id === 'theme') {
-      applyThemeToggle(originEl || menuTriggerRef.current, theme, setTheme);
+      if (item.id === 'audit') prefetch('/api/audit?limit=100');
     } else if (item.id === 'signout') {
       signOut();
     }
-  }, [switchTab, theme, signOut]);
+  }, [switchTab, signOut]);
 
   if (user === undefined) {
     return (
@@ -1096,6 +1539,15 @@ export default function App() {
                 pdfHref="/api/reports/summary?format=pdf"
               />
               <button
+                type="button"
+                className="btn hit"
+                style={{ padding: '10px 12px' }}
+                aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                onClick={(e) => applyThemeToggle(e.currentTarget, theme, setTheme)}
+              >
+                {theme === 'dark' ? <Sun size={16} strokeWidth={1.75} /> : <Moon size={16} strokeWidth={1.75} />}
+              </button>
+              <button
                 ref={menuTriggerRef}
                 type="button"
                 className="btn hit"
@@ -1119,15 +1571,22 @@ export default function App() {
                 onRequestReset={requestReset}
                 optimisticJobs={optimisticJobs}
                 theme={theme}
+                isAdmin={isAdmin}
               />
             )}
-            {tab === 'ingest' && <Ingest onJobStarted={handleJobStarted} addUndoToast={addUndoToast} />}
-            {tab === 'data' && <DataView />}
-            {tab === 'privacy' && <PrivacyView />}
-            {tab === 'terms' && <TermsView />}
+            {tab === 'ingest' && (
+              <Ingest
+                onJobStarted={handleJobStarted}
+                addUndoToast={addUndoToast}
+                onGoDatabase={() => { switchTab('data'); prefetch('/api/data?page=0&size=50&q='); }}
+              />
+            )}
+            {tab === 'data' && <DataView isAdmin={isAdmin} />}
+            {tab === 'audit' && isAdmin && <AuditView />}
+            {tab === 'legal' && <LegalView />}
           </main>
 
-          <JobSheet jobId={jobId} onClose={closeJob} />
+          <JobSheet jobId={jobId} onClose={closeJob} isAdmin={isAdmin} />
           <ToastViewport />
         </div>
       )}

@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS ingestion_job (
     started_at        TIMESTAMP NOT NULL DEFAULT now(),
     finished_at       TIMESTAMP
 );
+ALTER TABLE ingestion_job ADD COLUMN IF NOT EXISTS file_hash VARCHAR(64);
+ALTER TABLE ingestion_job ADD COLUMN IF NOT EXISTS uploaded_by VARCHAR(100);
+CREATE INDEX IF NOT EXISTS idx_job_hash ON ingestion_job(file_hash);
 
 CREATE TABLE IF NOT EXISTS ingestion_log (
     id        BIGSERIAL PRIMARY KEY,
@@ -69,3 +72,14 @@ CREATE TABLE IF NOT EXISTS ingested_record (
 );
 CREATE INDEX IF NOT EXISTS idx_ingested_job ON ingested_record(job_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ingested_key ON ingested_record(record_key) WHERE record_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id         BIGSERIAL PRIMARY KEY,
+    username   VARCHAR(100) NOT NULL,
+    role       VARCHAR(30)  NOT NULL,
+    action     VARCHAR(50)  NOT NULL,
+    target     VARCHAR(300),
+    details    TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);

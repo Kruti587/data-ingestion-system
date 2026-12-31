@@ -62,7 +62,7 @@ public final class TextParsers {
             rows.clear();
             return extractLines(text);
         }
-        return rows.isEmpty() ? extractLines(text) : rows;
+        return rows;
     }
 
     private static List<Map<String, String>> extractLines(String text) {

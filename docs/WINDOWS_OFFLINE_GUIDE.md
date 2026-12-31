@@ -1,9 +1,9 @@
 # Offline Windows & Mac Run Guide (Restricted / Air-Gapped Environments)
 
-## 1. Restart the Server Manually on Mac
+## 1. Restart the Server Manually in VS Code (Mac / Linux)
+Open the project folder in **Visual Studio Code** and open the integrated terminal (`Ctrl + \``) — it starts inside the project root automatically:
 ```bash
-cd "/Users/krutib/Desktop/BEL INTERNSHIP/dis"
-java @/tmp/java_cp.txt com.ingest.IngestionApplication
+java -cp "backend/target/classes:libs/*" com.ingest.IngestionApplication
 ```
 - Stop it anytime with `Ctrl + C`.
 - If port `8080` is already in use:
